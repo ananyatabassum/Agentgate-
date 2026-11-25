@@ -1,0 +1,16 @@
+package com.agentgate.domain.audit;
+
+public enum AuditOutcome {
+    ALLOWED,
+    DENIED,
+    WOULD_BLOCK,
+    APPROVAL_PENDING,
+    APPROVED_EXECUTED,
+    APPROVAL_REJECTED,
+    APPROVAL_TIMED_OUT,
+    KILL_SWITCHED,
+    VALIDATION_FAILED,
+    RATE_LIMITED,
+    BLAST_RADIUS_EXCEEDED,
+    DOWNSTREAM_ERROR
+}

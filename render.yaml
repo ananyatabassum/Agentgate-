@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: agentgate
+    runtime: docker
+    plan: free
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: h2
+      - key: AGENTGATE_ADMIN_USER
+        value: admin
+      - key: AGENTGATE_ADMIN_PASSWORD
+        generateValue: true

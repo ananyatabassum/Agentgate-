@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments/layout :: head('Governance Overview')}"></head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+<nav th:replace="~{fragments/layout :: navbar('dashboard')}"></nav>
+
+<main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-bold tracking-tight">Governance Control Plane</h1>
+            <p class="text-sm text-slate-400">Unified MCP Gateway status, active policies, pending human approvals, and SHA-256 audit integrity.</p>
+        </div>
+        <div th:if="${chainStatus.valid()}" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-medium">
+            SHA-256 Audit Chain Verified (<span th:text="${chainStatus.totalRecords()}">0</span> records)
+        </div>
+        <div th:unless="${chainStatus.valid()}" class="px-3.5 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-medium">
+            Audit Integrity Alert: <span th:text="${chainStatus.message()}"></span>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="text-xs text-slate-400 uppercase tracking-wider">Registered Agents</div>
+            <div class="text-3xl font-bold mt-2" th:text="${#lists.size(agents)}">0</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="text-xs text-slate-400 uppercase tracking-wider">Governed Tools</div>
+            <div class="text-3xl font-bold mt-2" th:text="${#lists.size(tools)}">0</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="text-xs text-slate-400 uppercase tracking-wider">Policy Rules</div>
+            <div class="text-3xl font-bold mt-2" th:text="${#lists.size(policies)}">0</div>
+        </div>
+        <a th:href="@{/admin/approvals}" class="bg-slate-900 border border-amber-500/30 hover:border-amber-400 rounded-xl p-5 transition block">
+            <div class="text-xs text-amber-400 uppercase tracking-wider">Pending Approvals</div>
+            <div class="text-3xl font-bold mt-2 text-amber-300" th:text="${#lists.size(pendingApprovals)}">0</div>
+        </a>
+        <a th:href="@{/admin/killswitch}" class="bg-slate-900 border border-rose-500/30 hover:border-rose-400 rounded-xl p-5 transition block">
+            <div class="text-xs text-rose-400 uppercase tracking-wider">Active Kill Switches</div>
+            <div class="text-3xl font-bold mt-2 text-rose-300" th:text="${#lists.size(activeKillSwitches)}">0</div>
+        </a>
+        <div class="bg-slate-900 border rounded-xl p-5"
+             th:classappend="${breachAlertCount > 0} ? 'border-orange-500/50' : 'border-slate-800'">
+            <div class="text-xs uppercase tracking-wider"
+                 th:classappend="${breachAlertCount > 0} ? 'text-orange-400' : 'text-slate-400'">Breach Alerts</div>
+            <div class="text-3xl font-bold mt-2"
+                 th:classappend="${breachAlertCount > 0} ? 'text-orange-300' : 'text-slate-200'"
+                 th:text="${breachAlertCount}">0</div>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-semibold">Registered Agents</h2>
+                <span class="text-xs text-slate-400">OAuth2 Client Credentials</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <thead class="text-xs text-slate-400 border-b border-slate-800">
+                    <tr>
+                        <th class="py-2">Agent ID</th>
+                        <th class="py-2">Clearance</th>
+                        <th class="py-2">Rate / Blast</th>
+                        <th class="py-2">Status</th>
+                    </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800/70">
+                    <tr th:each="a : ${agents}">
+                        <td class="py-2.5 font-mono text-xs text-emerald-300" th:text="${a.agentId}">agent</td>
+                        <td class="py-2.5 text-xs" th:text="${a.clearanceLevel}">STANDARD</td>
+                        <td class="py-2.5 text-xs text-slate-400" th:text="${a.rateLimitPerMinute} + '/m · ' + ${a.writeBlastRadiusPerHour} + 'W/h'">60/m</td>
+                        <td class="py-2.5">
+                            <span th:if="${a.enabled}" class="text-xs px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">ENABLED</span>
+                            <span th:unless="${a.enabled}" class="text-xs px-2 py-0.5 rounded bg-rose-500/15 text-rose-300">DISABLED</span>
+                        </td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-semibold">Recent Audit Trail</h2>
+                <a th:href="@{/admin/audit}" class="text-xs text-emerald-400 hover:underline">Explore all &rarr;</a>
+            </div>
+            <div class="space-y-2.5">
+                <div th:each="r : ${recentAudits}" class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <span class="font-mono text-xs text-slate-300" th:text="${r.toolName}">tool</span>
+                            <span class="text-xs text-slate-500" th:text="'by ' + ${r.agentId}">agent</span>
+                        </div>
+                        <div class="text-xs text-slate-400 truncate mt-0.5" th:text="${r.explanation}">explanation</div>
+                    </div>
+                    <span class="text-xs px-2 py-0.5 rounded font-medium shrink-0"
+                          th:classappend="${r.outcome.name() == 'ALLOWED' or r.outcome.name() == 'APPROVED_EXECUTED'} ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'"
+                          th:text="${r.outcome}">OUTCOME</span>
+                </div>
+                <div th:if="${#lists.isEmpty(recentAudits)}" class="text-sm text-slate-500">No tool calls audited yet.</div>
+            </div>
+        </section>
+    </div>
+
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold">Limit &amp; Blast-Radius Breach Alerts</h2>
+            <span class="text-xs px-2.5 py-1 rounded-full"
+                  th:classappend="${breachAlertCount > 0} ? 'bg-orange-500/20 text-orange-300 border border-orange-500/40' : 'bg-slate-800 text-slate-400'"
+                  th:text="${breachAlertCount > 0} ? ${breachAlertCount} + ' Alert(s) Raised' : 'No Breaches'">No Breaches</span>
+        </div>
+        <div class="space-y-2" th:if="${not #lists.isEmpty(breachAlerts)}">
+            <div th:each="al : ${breachAlerts}" class="p-3 rounded-lg bg-orange-950/30 border border-orange-500/30 flex items-center justify-between gap-3 text-xs">
+                <div>
+                    <span class="px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 font-semibold mr-2" th:text="${al.limitType}">RATE_LIMIT</span>
+                    <span class="font-mono text-slate-200" th:text="${al.agentId} + ' -> ' + ${al.toolName}">agent -> tool</span>
+                    <span class="text-slate-400 ml-2" th:text="${al.detail}">detail</span>
+                </div>
+                <span class="font-mono text-slate-400 shrink-0" th:text="${al.occurredAt}">ts</span>
+            </div>
+        </div>
+        <div th:if="${#lists.isEmpty(breachAlerts)}" class="text-sm text-slate-500">No rate-limit, daily quota, or WRITE blast-radius breaches detected.</div>
+    </section>
+</main>
+</body>
+</html>

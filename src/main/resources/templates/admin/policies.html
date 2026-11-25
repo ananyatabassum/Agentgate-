@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments/layout :: head('Policies & Playground')}"></head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+<nav th:replace="~{fragments/layout :: navbar('policies')}"></nav>
+
+<main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-bold tracking-tight">Policy Engine &amp; Dry-Run Playground</h1>
+            <p class="text-sm text-slate-400">Default-Deny precedence: DENY &gt; REQUIRE_APPROVAL &gt; ALLOW &gt; DEFAULT_DENY. Hot-reloads in &le; 10s.</p>
+        </div>
+        <span class="text-xs px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300">
+            Active Snapshot v<span th:text="${currentVersion}">1</span>
+        </span>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+            <h2 class="text-lg font-semibold mb-3">Create / Update Policy Rule</h2>
+            <form th:attr="hx-post=@{/admin/policies/create}"
+                  hx-target="#policyTableContainer"
+                  hx-swap="outerHTML"
+                  class="space-y-3">
+                <div class="grid grid-cols-2 gap-3">
+                    <input type="text" name="ruleId" required placeholder="Rule ID (e.g. RULE-REFUND-2000)"
+                           class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100">
+                    <input type="number" name="priority" value="100" placeholder="Priority"
+                           class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <select name="effect" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                        <option th:each="e : ${effects}" th:value="${e}" th:text="${e}"></option>
+                    </select>
+                    <select name="mode" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                        <option th:each="m : ${modes}" th:value="${m}" th:text="${m}"></option>
+                    </select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <input type="text" name="agentId" required value="support-bot-1" placeholder="Agent ID or *"
+                           class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100">
+                    <input type="text" name="toolName" required value="issue_refund" placeholder="Tool Name or *"
+                           class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100">
+                </div>
+                <textarea name="conditionsJson" rows="3"
+                          class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-100">[{"field":"amount","operator":"LTE","value":2000}]</textarea>
+                <input type="text" name="description" placeholder="Rule description"
+                       class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100">
+                <button type="submit"
+                        class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+                    Save &amp; Hot-Reload Policy
+                </button>
+            </form>
+        </section>
+
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+            <h2 class="text-lg font-semibold">Policy Playground (Zero Side-Effects)</h2>
+            <form th:attr="hx-post=@{/admin/playground/evaluate}"
+                  hx-target="#playgroundResultContainer"
+                  hx-swap="outerHTML"
+                  class="space-y-3">
+                <div class="grid grid-cols-3 gap-2">
+                    <input type="text" name="agentId" value="support-bot-1" placeholder="agentId"
+                           class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                    <input type="text" name="endUserId" value="cust-101" placeholder="endUserId"
+                           class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                    <input type="text" name="toolName" value="issue_refund" placeholder="toolName"
+                           class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                </div>
+                <textarea name="argumentsJson" rows="2" placeholder='{"amount": 2500, "customerId": "cust-101"}'
+                          class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs">{"amount": 1500, "customerId": "cust-101"}</textarea>
+                <textarea name="draftPolicyYamlOrJson" rows="3" placeholder="Optional draft YAML/JSON policy (leave blank to simulate active DB rules)"
+                          class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs"></textarea>
+                <button type="submit"
+                        class="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition">
+                    Simulate Tool Call
+                </button>
+            </form>
+
+            <div id="playgroundResultContainer" th:fragment="playgroundResultPanel">
+                <div th:if="${playgroundError}" class="p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs" th:text="${playgroundError}"></div>
+                <div th:if="${playgroundResult}" class="p-4 rounded-xl bg-slate-950 border border-slate-700 space-y-2 text-xs">
+                    <div class="flex items-center justify-between">
+                        <span class="font-semibold text-slate-300">Simulated Decision:</span>
+                        <span class="px-2.5 py-0.5 rounded font-bold"
+                              th:classappend="${playgroundResult.decision() == 'ALLOW'} ? 'bg-emerald-500/20 text-emerald-300' : (${playgroundResult.decision() == 'REQUIRE_APPROVAL'} ? 'bg-amber-500/20 text-amber-300' : 'bg-rose-500/20 text-rose-300')"
+                              th:text="${playgroundResult.decision()}">ALLOW</span>
+                    </div>
+                    <div>Matched Rule: <code class="text-emerald-300" th:text="${playgroundResult.matchedRuleId()}">rule</code> (v<span th:text="${playgroundResult.ruleVersion()}">1</span>)</div>
+                    <div class="text-slate-400" th:text="${playgroundResult.explanation()}">explanation</div>
+                    <div class="pt-2 border-t border-slate-800 space-y-1">
+                        <div class="font-semibold text-slate-400">Guard Trace:</div>
+                        <div th:each="tr : ${playgroundResult.guardTrace()}" class="flex items-center gap-2">
+                            <span th:text="${tr.passed()} ? 'PASS' : 'FAIL'"
+                                  th:classappend="${tr.passed()} ? 'text-emerald-400' : 'text-rose-400'"
+                                  class="font-mono font-bold">PASS</span>
+                            <span class="font-mono text-slate-300" th:text="${tr.guardName()}">Guard</span>:
+                            <span class="text-slate-400" th:text="${tr.detail()}">detail</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <div id="policyTableContainer" th:fragment="policyTable" class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+        <div th:replace="~{fragments/layout :: flash}"></div>
+        <h2 class="text-lg font-semibold mb-4">Policy Rules</h2>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs text-slate-400 border-b border-slate-800">
+                <tr>
+                    <th class="py-2">Rule ID</th>
+                    <th class="py-2">Effect / Mode</th>
+                    <th class="py-2">Agent &rarr; Tool</th>
+                    <th class="py-2">Conditions</th>
+                    <th class="py-2">Status</th>
+                    <th class="py-2">Action</th>
+                </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                <tr th:each="p : ${policies}">
+                    <td class="py-2.5 font-mono text-xs text-emerald-300" th:text="${p.ruleId}">RULE</td>
+                    <td class="py-2.5 text-xs">
+                        <span class="px-2 py-0.5 rounded font-medium"
+                              th:classappend="${p.effect.name() == 'ALLOW'} ? 'bg-emerald-500/15 text-emerald-300' : (${p.effect.name() == 'REQUIRE_APPROVAL'} ? 'bg-amber-500/15 text-amber-300' : 'bg-rose-500/15 text-rose-300')"
+                              th:text="${p.effect}">ALLOW</span>
+                        <span class="ml-1 text-slate-400" th:text="${p.mode}">ENFORCED</span>
+                    </td>
+                    <td class="py-2.5 font-mono text-xs" th:text="${p.agentId} + ' -> ' + ${p.toolName}">agent -> tool</td>
+                    <td class="py-2.5 font-mono text-xs text-slate-400 max-w-md truncate" th:text="${p.conditionsJson}">[]</td>
+                    <td class="py-2.5 text-xs">
+                        <span th:if="${p.active}" class="text-emerald-400">ACTIVE</span>
+                        <span th:unless="${p.active}" class="text-slate-500">INACTIVE</span>
+                    </td>
+                    <td class="py-2.5">
+                        <button th:if="${p.active}" type="button"
+                                th:attr="hx-post=@{/admin/policies/{id}/deactivate(id=${p.ruleId})}"
+                                hx-target="#policyTableContainer" hx-swap="outerHTML"
+                                class="text-xs px-2.5 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white">
+                            Deactivate
+                        </button>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</main>
+</body>
+</html>

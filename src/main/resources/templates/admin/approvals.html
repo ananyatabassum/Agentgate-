@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments/layout :: head('Human Approvals')}"></head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+<nav th:replace="~{fragments/layout :: navbar('approvals')}"></nav>
+
+<main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div class="mb-6">
+        <h1 class="text-2xl font-bold tracking-tight">Human Approval Queue</h1>
+        <p class="text-sm text-slate-400">Review, approve, reject, or edit arguments (schema re-validated) for HIGH-risk and REQUIRE_APPROVAL tool calls.</p>
+    </div>
+
+    <div id="approvalListContainer" th:fragment="approvalList">
+        <div th:replace="~{fragments/layout :: flash}"></div>
+
+        <div class="space-y-4">
+            <div th:each="req : ${approvals}" class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+                <div class="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <div class="flex items-center gap-2.5">
+                            <span class="font-mono text-sm font-semibold text-emerald-300" th:text="${req.toolName}">tool</span>
+                            <span class="text-xs px-2.5 py-0.5 rounded-full font-medium"
+                                  th:classappend="${req.status.name() == 'PENDING'} ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : (${req.status.name() == 'APPROVED' or req.status.name() == 'EDITED_AND_APPROVED'} ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300')"
+                                  th:text="${req.status}">PENDING</span>
+                        </div>
+                        <div class="text-xs text-slate-400 mt-1 space-x-3">
+                            <span>Approval ID: <code class="text-slate-300" th:text="${req.approvalId}">id</code></span>
+                            <span>Agent: <strong class="text-slate-200" th:text="${req.agentId}">agent</strong></span>
+                            <span th:if="${req.endUserId}">End User: <strong class="text-slate-200" th:text="${req.endUserId}">user</strong></span>
+                            <span>Rule: <code th:text="${req.policyRuleId}">rule</code></span>
+                        </div>
+                    </div>
+                    <div class="text-xs text-slate-400 text-right">
+                        <div>Created: <span th:text="${req.createdAt}">now</span></div>
+                        <div>Expires: <span th:text="${req.expiresAt}">later</span></div>
+                    </div>
+                </div>
+
+                <div class="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div>
+                        <div class="text-xs font-medium text-slate-400 mb-1">Original Arguments</div>
+                        <pre class="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200 overflow-x-auto" th:text="${req.originalArgsJson}">{}</pre>
+                    </div>
+                    <div>
+                        <div class="text-xs font-medium text-slate-400 mb-1">Effective Arguments</div>
+                        <pre class="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-200 overflow-x-auto" th:text="${req.effectiveArgsJson}">{}</pre>
+                    </div>
+                </div>
+
+                <div th:if="${req.status.name() == 'PENDING'}" class="mt-4 pt-4 border-t border-slate-800 space-y-3">
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button"
+                                th:attr="hx-post=@{/admin/approvals/{id}/approve(id=${req.approvalId})}"
+                                hx-target="#approvalListContainer"
+                                hx-swap="outerHTML"
+                                class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+                            Approve &amp; Execute
+                        </button>
+                        <button type="button"
+                                th:attr="hx-post=@{/admin/approvals/{id}/reject(id=${req.approvalId})}"
+                                hx-target="#approvalListContainer"
+                                hx-swap="outerHTML"
+                                class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
+                            Reject
+                        </button>
+                    </div>
+                    <form th:attr="hx-post=@{/admin/approvals/{id}/edit(id=${req.approvalId})}"
+                          hx-target="#approvalListContainer"
+                          hx-swap="outerHTML"
+                          class="flex flex-col sm:flex-row gap-2">
+                        <input type="text" name="editedArgsJson" th:value="${req.effectiveArgsJson}"
+                               class="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-100"
+                               placeholder='{"amount": 1000, "beneficiary": "Vendor"}'>
+                        <input type="text" name="comment" placeholder="Approver note"
+                               class="sm:w-48 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100">
+                        <button type="submit"
+                                class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition">
+                            Edit &amp; Approve
+                        </button>
+                    </form>
+                </div>
+
+                <div th:if="${req.status.name() != 'PENDING'}" class="mt-3 text-xs text-slate-400">
+                    Resolved by <strong class="text-slate-200" th:text="${req.approverId}">approver</strong>
+                    <span th:if="${req.approverComment}"> — <span th:text="${req.approverComment}">comment</span></span>
+                </div>
+            </div>
+
+            <div th:if="${#lists.isEmpty(approvals)}" class="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-slate-400">
+                No approval requests found.
+            </div>
+        </div>
+    </div>
+</main>
+</body>
+</html>

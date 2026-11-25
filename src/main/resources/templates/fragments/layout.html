@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:fragment="head(title)">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="_csrf" th:content="${_csrf.token}"/>
+    <meta name="_csrf_header" th:content="${_csrf.headerName}"/>
+    <title th:text="${title} + ' — AgentGate'">AgentGate</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+    <script>
+        document.addEventListener('htmx:configRequest', function (event) {
+            const tokenMeta = document.querySelector('meta[name="_csrf"]');
+            const headerMeta = document.querySelector('meta[name="_csrf_header"]');
+            if (tokenMeta && headerMeta) {
+                event.detail.headers[headerMeta.getAttribute('content')] = tokenMeta.getAttribute('content');
+            }
+        });
+    </script>
+</head>
+<body>
+<nav th:fragment="navbar(activeNav)" class="bg-slate-900 border-b border-slate-800 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-16 py-2 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-4">
+            <a th:href="@{/admin}" class="flex items-center gap-2.5 shrink-0">
+                <span class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-sm">AG</span>
+                <span class="font-bold text-slate-100 tracking-tight">AgentGate</span>
+            </a>
+            <div class="flex flex-wrap items-center gap-1 text-xs sm:text-sm">
+                <a th:href="@{/admin}"
+                   th:classappend="${activeNav == 'dashboard'} ? 'bg-slate-800 text-emerald-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'"
+                   class="px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap transition">Overview</a>
+                <a th:href="@{/admin/approvals}"
+                   th:classappend="${activeNav == 'approvals'} ? 'bg-slate-800 text-emerald-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'"
+                   class="px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap transition">Approvals</a>
+                <a th:href="@{/admin/tools}"
+                   th:classappend="${activeNav == 'tools'} ? 'bg-slate-800 text-emerald-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'"
+                   class="px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap transition">Tool Registry</a>
+                <a th:href="@{/admin/policies}"
+                   th:classappend="${activeNav == 'policies'} ? 'bg-slate-800 text-emerald-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'"
+                   class="px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap transition">Policies &amp; Playground</a>
+                <a th:href="@{/admin/killswitch}"
+                   th:classappend="${activeNav == 'killswitch'} ? 'bg-slate-800 text-rose-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'"
+                   class="px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap transition">Kill Switch</a>
+                <a th:href="@{/admin/audit}"
+                   th:classappend="${activeNav == 'audit'} ? 'bg-slate-800 text-emerald-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'"
+                   class="px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap transition">Audit Explorer</a>
+            </div>
+        </div>
+        <div class="flex items-center gap-2.5 shrink-0">
+            <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">Default-Deny Active</span>
+            <form th:action="@{/logout}" method="post">
+                <button type="submit" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 whitespace-nowrap transition">Logout</button>
+            </form>
+        </div>
+    </div>
+</nav>
+
+<div th:fragment="flash">
+    <div th:if="${flashSuccess}" class="mb-4 p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-sm" th:text="${flashSuccess}"></div>
+    <div th:if="${flashError}" class="mb-4 p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-sm" th:text="${flashError}"></div>
+</div>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments/layout :: head('Kill Switch')}"></head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+<nav th:replace="~{fragments/layout :: navbar('killswitch')}"></nav>
+
+<main class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <div>
+        <h1 class="text-2xl font-bold tracking-tight text-rose-300">Emergency Kill Switch Controls</h1>
+        <p class="text-sm text-slate-400">Instantly disable an agent, a specific tool, or ALL WRITE tools. Automatically cancels matching PENDING approvals.</p>
+    </div>
+
+    <section class="bg-slate-900 border border-rose-500/30 rounded-xl p-6">
+        <h2 class="text-lg font-semibold mb-4">Activate Kill Switch</h2>
+        <form th:attr="hx-post=@{/admin/killswitch/activate}"
+              hx-target="#killSwitchContainer"
+              hx-swap="outerHTML"
+              class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <select name="scope" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+                <option th:each="s : ${scopes}" th:value="${s}" th:text="${s}"></option>
+            </select>
+            <input type="text" name="targetValue" placeholder="Agent ID or Tool Name (blank for ALL_WRITE)"
+                   class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+            <input type="text" name="reason" placeholder="Incident reason"
+                   class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs">
+            <button type="submit"
+                    class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
+                Activate Kill Switch
+            </button>
+        </form>
+    </section>
+
+    <div id="killSwitchContainer" th:fragment="killSwitchList" class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+        <div th:replace="~{fragments/layout :: flash}"></div>
+        <h2 class="text-lg font-semibold mb-4">Active Kill Switches</h2>
+        <div class="space-y-3">
+            <div th:each="k : ${activeKills}" class="p-4 rounded-xl bg-rose-950/30 border border-rose-500/40 flex items-center justify-between gap-4">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs px-2 py-0.5 rounded bg-rose-500/30 text-rose-200 font-bold" th:text="${k.scope}">SCOPE</span>
+                        <span class="font-mono text-sm font-semibold text-white" th:text="${k.targetValue}">target</span>
+                    </div>
+                    <div class="text-xs text-slate-300 mt-1" th:text="${k.reason}">reason</div>
+                    <div class="text-xs text-slate-400 mt-0.5">
+                        Activated by <span th:text="${k.activatedBy}">admin</span> at <span th:text="${k.activatedAt}">now</span>
+                    </div>
+                </div>
+                <button type="button"
+                        th:attr="hx-post=@{/admin/killswitch/{id}/deactivate(id=${k.id})}"
+                        hx-target="#killSwitchContainer" hx-swap="outerHTML"
+                        class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">
+                    Restore / Deactivate
+                </button>
+            </div>
+            <div th:if="${#lists.isEmpty(activeKills)}" class="text-sm text-slate-400">
+                All clear — no active kill switches.
+            </div>
+        </div>
+    </div>
+</main>
+</body>
+</html>
