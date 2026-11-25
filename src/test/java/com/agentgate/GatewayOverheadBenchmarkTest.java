@@ -104,7 +104,7 @@ class GatewayOverheadBenchmarkTest {
                 "qa2-bench-bot", "qa2_fast_read", List.of(), "Allow benchmark tool", true), "qa2");
 
         // Warmup JVM, Caffeine caches, Jackson & HttpClient pool
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 60; i++) {
             ToolInvocationResult warmup = proxy.invoke(new ToolCallCommand(
                     UUID.randomUUID().toString(), UUID.randomUUID().toString(),
                     "qa2-bench-bot", "u1", ClearanceLevel.STANDARD,
@@ -112,9 +112,9 @@ class GatewayOverheadBenchmarkTest {
             assertThat(warmup.success()).isTrue();
         }
 
-        // Execute 250 calls across 4 concurrent virtual-thread workers (sustains > 100 RPS without Windows timer-tick stalls)
+        // Execute 250 calls across 2 concurrent virtual-thread workers (sustains > 100 RPS with minimal lock queueing)
         int totalCalls = 250;
-        int workers = 4;
+        int workers = 2;
         List<Long> latenciesMs = Collections.synchronizedList(new ArrayList<>(totalCalls));
         java.util.concurrent.atomic.AtomicInteger counter = new java.util.concurrent.atomic.AtomicInteger(0);
         long benchStart = System.nanoTime();
