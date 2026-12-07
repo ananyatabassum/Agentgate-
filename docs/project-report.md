@@ -1,165 +1,150 @@
-# CSE 444: Software Architecture and Design Patterns — Project Report
+# CSE 444: Software Architecture and Design Patterns
+## Project Report: AgentGate — Governance Gateway for AI Agents' Tool Calls
 
-## Project 1: AgentGate — Governance Gateway for AI Agents' Tool Calls
-
-- **Student / Repository Owner:** `ananyatabassum`
-- **Source Repository:** https://github.com/ananyatabassum/Agentgate-
-- **Live Deployment:** https://agentgate-o6ja.onrender.com/admin
-- **Technology Baseline:** Java 21 (Virtual Threads), Spring Boot 3.4.5, Spring AI MCP 1.0.0, Spring Security OAuth2, Resilience4j 2.3.0, Caffeine, Spring Data JPA (PostgreSQL / H2), Thymeleaf + HTMX
-
----
-
-## 1. Executive Summary & Problem Statement
-
-Autonomous AI agents increasingly interact with enterprise business systems using the **Model Context Protocol (MCP)** to look up orders, issue refunds, or initiate financial transfers. When teams connect agents directly to downstream tool servers without centralized governance, three critical risks block production adoption:
-
-1. **Prompt Injection & Unauthorized Actions:** A compromised or misled agent can be tricked into calling high-impact operations (e.g., issuing refunds above policy thresholds or reading another customer's records).
-2. **Data Leakage & Unbounded Blast Radius:** Unfiltered tool responses can expose sensitive PII (emails, phone numbers, National IDs), while runaway agent loops can flood downstream services with mutating requests.
-3. **Lack of Auditability & Developer Friction:** Security teams lack a tamper-evident record of *who* called *what* on *whose behalf*, while heavyweight custom wrappers slow down onboarding new REST tools.
-
-**AgentGate** solves this by acting as the single governed front door between AI agents and downstream MCP or REST tools. Every call passes through OAuth2 authentication, an ordered pluggable Guard Chain, a versioned default-deny Policy Engine with human-in-the-loop approvals, Resilience4j circuit breakers, PII redaction, and a concurrency-safe SHA-256 hash-chained audit ledger.
+**Student:** Ananya Tabassum  
+**Course:** CSE 444 (Software Architecture and Design Patterns)  
+**GitHub Repository:** https://github.com/ananyatabassum/Agentgate-  
+**Live Deployment:** https://agentgate-o6ja.onrender.com/admin  
 
 ---
 
-## 2. System Architecture & Request Pipeline
+## 1. Introduction and Problem Statement
 
-AgentGate uses **Spring MVC with Java 21 Virtual Threads** (`spring.threads.virtual.enabled=true`) rather than reactive WebFlux, preserving straightforward imperative guard pipelines and synchronous JPA/JDBC transaction semantics (see [ADR-001](adr/ADR-001.md)).
+Today, many companies connect AI agents to internal systems using the Model Context Protocol (MCP) so a bot can look up orders, issue refunds, or message users by calling "tools." When each team connects its bots straight to its own tool servers, there is no central control over which agent can call which tool, on whose behalf, or how often.
 
-### 2.1 High-Level Component Architecture
+This creates real problems:
+1. A prompt injection can trick a support bot into calling a refund tool for a large amount of money.
+2. Tools can return sensitive user details like email addresses, phone numbers, or National IDs directly to the AI model.
+3. If something goes wrong, nobody has a reliable, tamper-proof log showing who made the call and which rule allowed it.
+4. On the other hand, if security rules require writing custom code for every new API, developers will avoid using the gateway.
 
-```mermaid
-flowchart TD
-    Agent["AI Agent (MCP Client + OAuth2 JWT)"] -->|"POST /oauth2/token"| AuthServer["OAuth2 Authorization Server"]
-    Agent -->|"POST /mcp/message or GET /mcp/sse"| SecFilter["AgentGateAuthorizationManager (Enabled Agent Check)"]
-    SecFilter -->|"tools/list"| Visibility["ToolVisibilityService (Policy + KillSwitch + CircuitBreaker Filter)"]
-    SecFilter -->|"tools/call"| Proxy["GovernedToolProxy (Proxy Pattern)"]
-
-    Proxy --> PreGuards["Pre-Call GuardChain (Chain of Responsibility)"]
-    PreGuards --> G1["10: KillSwitchGuard"]
-    G1 --> G2["20: SchemaValidationGuard (JSON Schema)"]
-    G2 --> G3["30: RateLimitAndQuotaGuard"]
-    G3 --> G4["40: BlastRadiusGuard (WRITE Cap)"]
-    G4 --> G5["50: PolicyEvaluationGuard (Default-Deny Engine)"]
-    G5 --> G6["60: HumanApprovalGuard (State Machine)"]
-
-    G6 -->|"Allowed"| Executor["ToolCallExecutor (Command) + ToolResilienceDecorator"]
-    Executor -->|"ToolType.REST"| RestAdapter["RestOpenApiAdapter"]
-    Executor -->|"ToolType.MCP"| McpAdapter["McpDownstreamAdapter"]
-
-    RestAdapter --> PostGuards["Post-Call GuardChain"]
-    McpAdapter --> PostGuards
-    PostGuards --> P1["10: PiiRedactionGuard (Email, BD Phone, BD NID)"]
-    P1 --> P2["20: PayloadTruncationGuard (16 KB Cap)"]
-
-    Proxy -->|"ToolCallCompletedEvent"| Audit["AuditTrailService (SHA-256 Hash Chain)"]
-    G3 -->|"LimitBreachedEvent"| Alerts["LimitBreachAlertService"]
-    G6 -->|"ApprovalRequestedEvent"| Webhook["ApprovalWebhookDispatcher + Admin Console"]
-```
-
-### 2.2 Multi-Chain Spring Security Isolation
-
-To prevent redirect loops and CSRF conflicts between machine-to-machine MCP calls and browser sessions, `SecurityConfig` configures four `@Order`-annotated `SecurityFilterChain` beans:
-1. **`@Order(1)` Authorization Server (`/oauth2/**`, `/.well-known/**`):** Issues OAuth2 `client_credentials` JWTs backed by `JpaAgentRegisteredClientRepository` (`AgentProfile`), embedding `agent_id` and `clearance` claims.
-2. **`@Order(2)` MCP Resource Server (`/mcp/**`):** Stateless JWT validation paired with `AgentGateAuthorizationManager`, which immediately rejects tokens belonging to disabled agents.
-3. **`@Order(3)` Admin REST APIs (`/api/admin/**`):** Requires `ROLE_ADMIN` via HTTP Basic or Admin session with CSRF disabled for programmatic onboarding and automation.
-4. **`@Order(4)` Admin Web Console (`/admin/**`, `/login`):** Form-based login with CSRF protection (propagated automatically in HTMX via `<meta name="_csrf">`).
+AgentGate fixes this by acting as a single front door between AI agents and downstream MCP or REST tools. Every tool call goes through authentication, schema validation, rate limits, policy rules, optional human approval, PII redaction, and hash-chained audit logging.
 
 ---
 
-## 3. Design Patterns Applied
+## 2. Technology Stack
 
-Every pattern below is explicitly implemented in the codebase and documented in `docs/adr/`:
-
-| Pattern | Implementation Classes | Role in AgentGate |
+| Layer | Technology Chosen | Purpose |
 | :--- | :--- | :--- |
-| **Proxy** | `GovernedToolProxy` | Single front door enforcing pre-call guards, downstream execution, post-call sanitization, metrics, and audit emission. |
-| **Chain of Responsibility** | `GuardChain`, `PreCallGuard`, `PostCallGuard` | Ordered Spring `@Order` beans; adding a new guard requires adding a single `@Component` without editing `GuardChain` or `GovernedToolProxy`. |
-| **Strategy** | `PolicyConditionEvaluator`, `RedactionStrategy`, `DownstreamToolAdapter` | Pluggable rule predicates (`EQ`, `NEQ`, `LT`, `LTE`, `GT`, `GTE`, `IN`, `REGEX`, `EQUALS_END_USER`), clearance-based PII redactors, and protocol adapters. |
-| **Adapter** | `RestOpenApiAdapter`, `McpDownstreamAdapter` | Normalizes OpenAPI REST endpoints and downstream MCP JSON-RPC servers behind one `DownstreamToolAdapter` contract. |
-| **State** | `ApprovalState`, `PendingState`, `ApprovedState`, `EditedAndApprovedState`, `RejectedState`, `TimedOutState`, `CancelledByKillSwitchState` | Enforces valid transitions on `ApprovalRequest`, throws `IllegalApprovalTransitionException` on invalid transitions, and supports schema-validated argument editing. |
-| **Command** | `ToolCallCommand`, `ToolCallExecutor` | Encapsulates `callId`, `traceId`, `agentId`, `endUserId`, `originalArgs`, `effectiveArgs`, and policy metadata for deterministic execution after approval. |
-| **Observer** | `ApplicationEvent` + `@TransactionalEventListener` / `@EventListener` | Decouples `ToolCallCompletedEvent` (audit writer), `ApprovalRequestedEvent` (webhook dispatcher), `KillSwitchActivatedEvent` (cascade cancellation), `LimitBreachedEvent` (alert persistence), `PolicyChangedEvent` (cache eviction), and `ToolHealthChangedEvent` (MCP tool list sync). |
-| **Decorator** | `ToolResilienceDecorator`, `FailSafeCachingPolicyRepository` | Wraps downstream adapter execution with Resilience4j `CircuitBreaker` + `TimeLimiter`, and decorates `DatabasePolicyStore` with a 5s hot-reload Caffeine cache and 5-minute fail-safe snapshot. |
-
-### 3.1 Human Approval State Machine
-
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING: "HIGH risk or REQUIRE_APPROVAL"
-    PENDING --> APPROVED: "approve()"
-    PENDING --> EDITED_AND_APPROVED: "editAndApprove() + JSON Schema re-valid"
-    PENDING --> REJECTED: "reject()"
-    PENDING --> TIMED_OUT: "sweepExpiredApprovals()"
-    PENDING --> CANCELLED_BY_KILLSWITCH: "KillSwitchActivatedEvent"
-    APPROVED --> [*]
-    EDITED_AND_APPROVED --> [*]
-    REJECTED --> [*]
-    TIMED_OUT --> [*]
-    CANCELLED_BY_KILLSWITCH --> [*]
-```
+| Language & Concurrency | Java 21 (Virtual Threads) | Handles concurrent tool calls without reactive complexity |
+| Framework | Spring Boot 3.4.5 (Spring MVC) | REST APIs, MCP Server, dependency injection, scheduling |
+| MCP Integration | Spring AI MCP (`1.0.0`) | Exposes `/mcp/sse` and `/mcp/message` gateway endpoints |
+| Security | Spring Security OAuth2 Auth & Resource Server | Issues and validates `client_credentials` JWTs for agents |
+| Resilience & Caching | Resilience4j (`2.3.0`) & Caffeine | Per-tool circuit breakers, timeouts, and 5s/5-min policy caching |
+| Validation & Import | NetworkNT JSON Schema (`1.5.6`), Swagger Parser (`2.1.25`) | Validates arguments and imports OpenAPI 3.x REST specs |
+| Persistence | Spring Data JPA (PostgreSQL + H2 profile) | Stores tools, agents, policies, approvals, kill switches, and audits |
+| Admin Web UI | Thymeleaf + HTMX + Tailwind CSS | Server-rendered Admin Console with live partial updates |
+| Metrics | Micrometer + Spring Boot Actuator | Counters, gateway latency timers, and `/actuator/prometheus` |
 
 ---
 
-## 4. Architecture Decision Records (ADRs)
+## 3. System Architecture
 
-All six architectural decisions are recorded in `docs/adr/`:
-- **ADR-001:** *Spring MVC + Java 21 Virtual Threads vs. Spring WebFlux* — chosen for imperative guard readability, JDBC/JPA compatibility, and native `spring-boot-starter-oauth2-authorization-server` support.
-- **ADR-002:** *Default-Deny Policy Engine, <=10s Hot-Reload & 5-Minute Fail-Safe Caching* — enforces `DENY > REQUIRE_APPROVAL > ALLOW > DEFAULT_DENY`, 5s Caffeine TTL + event eviction, and risk-tiered DB outage degradation.
-- **ADR-003:** *Explicit State Pattern vs. Spring Statemachine* — eliminates heavy state-machine framework overhead while ensuring compile-time transition safety across 6 approval states.
-- **ADR-004:** *Concurrency-Safe SHA-256 Hash-Chained Audit Log* — uses a `ReentrantLock` around `PROPAGATION_REQUIRES_NEW` inserts with canonical sorted-key JSON (`TEXT` column) so concurrent virtual threads never fork `prevHash`.
-- **ADR-005:** *Plug-and-Play Guard Chain & Adapter/Proxy Architecture* — isolates governance checks, resilience decorators, and downstream protocols.
-- **ADR-006:** *Extension Seams for Mid-Project Change Requests* — documents additive extension points (`PreCallGuard`, `PostCallGuard`, `PolicyConditionEvaluator`, `RedactionStrategy`, `DownstreamToolAdapter`, and domain event listeners).
+### 3.1 How a Tool Call Flows Through AgentGate
+
+1. **Agent Login (`POST /oauth2/token`):** An AI agent logs in with its `client_id` and `client_secret` using OAuth2 `client_credentials` and receives a signed JWT. It can also pass an end-user ID via a JWT claim (`end_user_id`) or the `X-End-User-Id` header.
+2. **Tool Discovery (`tools/list` on `POST /mcp/message`):** Before returning available tools, `ToolVisibilityService` hides any disabled tool, any tool blocked by a kill switch, any tool with an `OPEN` circuit breaker, and any tool the agent has no permission to call.
+3. **Front Door Proxy (`GovernedToolProxy`):** When the agent invokes `tools/call`, the request enters `GovernedToolProxy`, which runs six ordered pre-call guards:
+   - `10: KillSwitchGuard` — blocks if the agent, tool, or all write tools are disabled.
+   - `20: SchemaValidationGuard` — checks arguments against the tool's JSON Schema.
+   - `30: RateLimitAndQuotaGuard` — checks per-minute token buckets and daily quotas.
+   - `40: BlastRadiusGuard` — caps mutating (`WRITE`) calls per hour (default 20/hour).
+   - `50: PolicyEvaluationGuard` — runs the default-deny policy engine.
+   - `60: HumanApprovalGuard` — pauses `HIGH`-risk or `REQUIRE_APPROVAL` calls in `PENDING` state.
+4. **Downstream Call (`ToolCallExecutor`):** If allowed, `ToolCallExecutor` calls `RestOpenApiAdapter` or `McpDownstreamAdapter` wrapped inside Resilience4j `CircuitBreaker` and `TimeLimiter`.
+5. **Post-Call Cleanup:** Before returning the reply to the agent, `PiiRedactionGuard` masks emails, Bangladeshi phone numbers, and 10/13/17-digit NIDs based on the agent's clearance level, and `PayloadTruncationGuard` cuts responses over 16 KB with a truncation notice.
+6. **Audit Logging (`AuditTrailService`):** Every call (allowed, denied, dry-run, or held) emits `ToolCallCompletedEvent` and is saved into `audit_records` with a SHA-256 hash linked to the previous row.
+
+### 3.2 Spring Security Setup
+
+In `SecurityConfig`, security is split into four `@Order` filter chains so machine calls and browser sessions do not interfere with each other:
+- **Order 1 (`/oauth2/**`, `/.well-known/**`):** OAuth2 Authorization Server token endpoints.
+- **Order 2 (`/mcp/**`):** Stateless JWT Resource Server with `AgentGateAuthorizationManager`, which checks that the agent's `AgentProfile` is still enabled.
+- **Order 3 (`/api/admin/**`):** Admin REST APIs protected by `ROLE_ADMIN` (HTTP Basic or session), with CSRF disabled for API calls.
+- **Order 4 (`/admin/**`, `/login`):** Thymeleaf Admin Console using form login and CSRF tokens (sent automatically on HTMX requests).
 
 ---
 
-## 5. Functional Requirements Compliance (`FR1–FR10`)
+## 4. Design Patterns Used
 
-| Requirement | Implementation Summary | Key Endpoints / Components |
+| Pattern | Main Classes | How It Is Used |
 | :--- | :--- | :--- |
-| **FR1** Tool Registry & Unified MCP | Register `MCP` and `REST` tools with `riskLevel`, `operationType`, `owningTeam`, and JSON Schema; import OpenAPI 3.x YAML/JSON specs; expose healthy permitted tools via one MCP endpoint. | `POST /api/admin/tools`, `POST /api/admin/tools/import-openapi`, `POST /mcp/message`, `GET /mcp/sse` |
-| **FR2** Agent Identity & Delegation | OAuth2 `client_credentials` authentication (`AgentProfile`) plus optional delegated `end_user_id` JWT claim or `X-End-User-Id` header evaluated in policies. | `POST /oauth2/token`, `AgentIdentityExtractor`, `AgentGateAuthorizationManager` |
-| **FR3** Policies | Default `DENY`; BDT thresholds (`LTE`) & customer ownership (`EQUALS_END_USER`); `PolicyVersion` tracking; <= 10s hot-reload; `DRY_RUN` logging `WOULD_BLOCK`. | `POST /api/admin/policies`, `PolicyEngine`, `FailSafeCachingPolicyRepository` |
-| **FR4** Human Approval | `PENDING` hold for `HIGH` risk / `REQUIRE_APPROVAL`; web queue + async webhook; approve, reject, or schema-revalidated edit; scheduled auto-timeout (`TIMED_OUT`); agent polling response. | `POST /api/admin/approvals/{id}/approve\|reject\|edit`, `GET /mcp/approvals/{id}` |
-| **FR5** Pre/Post Guards | NetworkNT JSON Schema validation pre-call; clearance-based PII redaction (email, BD phone `+8801...`/`01[3-9]...`, 10/13/17-digit BD NID); 16 KB truncation notice post-call. | `SchemaValidationGuard`, `PiiRedactionGuard`, `PayloadTruncationGuard` |
-| **FR6** Limits & Alerts | Per-minute token-bucket rate limits and daily quotas per `(agent)` and `(agent, tool)`; rolling 1-hour `WRITE` blast-radius cap (`20/hr` default); persisted `LimitBreachAlert`, UI badge, and Micrometer counter. | `RateLimitAndQuotaGuard`, `BlastRadiusGuard`, `GET /api/admin/alerts` |
-| **FR7** Tamper-Evident Audit | Canonical SHA-256 hash chaining (`GENESIS` -> `N`), search filters (`agentId`, `endUserId`, `toolName`, `outcome`, `from`, `to`), CSV/JSON export, UI verifier, and `--verify-audit` CLI. | `GET /api/admin/audit`, `/api/admin/audit/export`, `POST /api/admin/audit/verify`, `--verify-audit` |
-| **FR8** Kill Switch | Instant disable by `AGENT`, `TOOL`, or `ALL_WRITE`, automatically cancelling matching `PENDING` approvals via `KillSwitchActivatedEvent`. | `POST /api/admin/kill-switch`, `KillSwitchGuard`, `/admin/killswitch` |
-| **FR9** Policy Playground | Dry-run simulator accepting current or draft YAML/JSON rules and returning `{ decision, matchedRuleId, ruleVersion, explanation, guardTrace }` with zero side effects. | `POST /api/admin/playground/evaluate`, `/admin/policies` |
-| **FR10** Downstream Health | Per-tool Resilience4j `TimeLimiter` and `CircuitBreaker`; `OPEN` / `FORCED_OPEN` tools are excluded from `tools/list` until transitioning back to `HALF_OPEN` / `CLOSED`. | `ToolResilienceDecorator`, `ToolVisibilityService`, `McpGatewayToolRegistrar` |
+| **Proxy** | `GovernedToolProxy` | Acts as the only entry point for all tool calls so no agent talks directly to downstream servers. |
+| **Chain of Responsibility** | `GuardChain`, `PreCallGuard`, `PostCallGuard` | Runs ordered `@Order` Spring guard beans. Adding a new check only requires adding a new `@Component` bean. |
+| **Strategy** | `PolicyConditionEvaluator`, `RedactionStrategy`, `DownstreamToolAdapter` | Swaps rule operators (`EQ`, `LTE`, `REGEX`, `EQUALS_END_USER`, etc.), PII redactors, and downstream adapters cleanly. |
+| **Adapter** | `RestOpenApiAdapter`, `McpDownstreamAdapter` | Converts REST endpoints and downstream MCP servers to one common `DownstreamToolAdapter` interface. |
+| **State** | `ApprovalState`, `PendingState`, `ApprovedState`, `EditedAndApprovedState`, `RejectedState`, `TimedOutState`, `CancelledByKillSwitchState` | Enforces valid transitions on `ApprovalRequest` and rejects illegal actions (such as approving a timed-out request). |
+| **Command** | `ToolCallCommand`, `ToolCallExecutor` | Holds all call arguments, identity, and policy context in one object so approved calls can be edited and executed later. |
+| **Observer** | Spring `ApplicationEvent` + `@TransactionalEventListener` / `@EventListener` | Handles audit recording (`ToolCallCompletedEvent`), webhooks (`ApprovalRequestedEvent`), kill-switch cancellations (`KillSwitchActivatedEvent`), breach alerts (`LimitBreachedEvent`), and cache eviction (`PolicyChangedEvent`). |
+| **Decorator** | `ToolResilienceDecorator`, `FailSafeCachingPolicyRepository` | Adds Resilience4j circuit breaker + timeout around adapters, and adds Caffeine hot-reload + 5-minute fail-safe fallback around `DatabasePolicyStore`. |
 
 ---
 
-## 6. Quality Attributes & Verification Evidence (`QA1–QA5`)
+## 5. Key Architecture Decisions (ADRs)
 
-The complete automated verification suite (`./mvnw test`, 12 tests across 11 test classes) passed with **0 failures and 0 errors** on commit `7291a12` (subsequent commit `9d70b4c` added only the live deployment link in `README.md`):
+All six decisions are saved in `docs/adr/`:
 
-| Quality Attribute | Automated Verification Class | Measured Outcome |
+1. **ADR-001 (Spring MVC + Java 21 Virtual Threads vs. WebFlux):** Chosen because guard chains, JPA database calls, and Spring Security OAuth2 Authorization Server work naturally in blocking imperative Java, while virtual threads handle high concurrency cleanly.
+2. **ADR-002 (Default-Deny Policy, 10s Hot-Reload & 5-Min Fail-Safe):** Conflict resolution always follows `DENY > REQUIRE_APPROVAL > ALLOW > DEFAULT_DENY`. Policies refresh via a 5-second Caffeine cache plus instant event invalidation. During a database outage, `MEDIUM`/`HIGH` tools fail closed immediately while `LOW` tools use cached rules for up to 5 minutes.
+3. **ADR-003 (Explicit State Pattern vs. Spring Statemachine):** Avoids extra framework setup for 6 approval states and keeps transition validation simple to unit test.
+4. **ADR-004 (Hash-Chained Audit Trail):** Uses a `ReentrantLock` around a `REQUIRES_NEW` transaction and a sorted-key Jackson `ObjectMapper` (`TEXT` column) so concurrent calls never break the `prevHash -> recordHash` chain.
+5. **ADR-005 & ADR-006 (Pluggable Guards & Extension Seams):** New guards, policy operators, redaction patterns, adapters, or notification channels can be added as new Spring beans without rewriting core classes.
+
+---
+
+## 6. Functional Requirements Summary (FR1–FR10)
+
+| Req | Feature | Implementation in AgentGate |
 | :--- | :--- | :--- |
-| **QA1 Security** | `SecurityRedTeamTest` | **30/30 (100%)** scripted malicious calls (BDT refunds > 2,000, cross-customer IDOR, schema smuggling, SQL/path injection strings, disabled agent tokens, high-risk calls) blocked or held for approval; **<= 5%** false positives across **200** legitimate calls. |
-| **QA2 Performance** | `GatewayOverheadBenchmarkTest` | Executed **250 calls** in `1,368 ms` (**182.7 RPS** sustained) against a fast downstream mock with **p95 = 15 ms** (target: `<= 30 ms` at `>= 100 RPS`). |
-| **QA3 Auditability** | `AuditTamperVerificationTest` & `Milestone5AuditTest` | Multi-filter search completed in **< 1 second**; direct SQL `UPDATE` tampering on `audit_records` was detected by `HashChainVerifier.verify()` with the **exact tampered row ID** flagged. CLI `--verify-audit` returned `AUDIT_VERIFY_OK` (exit code `0`). |
-| **QA4 Fail-Safe Availability** | `PolicyStoreFailSafeTest` | Under simulated DB outage (`DataAccessResourceFailureException`), `MEDIUM` and `HIGH` risk tools failed closed (`DENY`) immediately, while `LOW` risk tools continued serving from cached policies at `+4m59s` and failed closed at `+5m01s`. |
-| **QA5 Adoption** | `OpenApiOnboardingIntegrationTest` & `docs/onboarding-guide.md` | End-to-end test proved importing an OpenAPI 3.x spec, setting risk level to `MEDIUM`, adding an `ALLOW` policy, minting an OAuth2 JWT, and calling the tool over MCP works with **zero Java code changes**. |
+| **FR1** | Tool Registry | `RegisteredTool` supports `MCP` and `REST` tools (`riskLevel`, `operationType`, `owningTeam`, JSON Schema). `OpenApiImporterService` imports OpenAPI 3.x YAML/JSON files without Java changes. |
+| **FR2** | Agent Identity | OAuth2 `client_credentials` per agent (`support-bot-1`, `finance-bot-1`) plus end-user delegation (`end_user_id` claim or `X-End-User-Id` header). |
+| **FR3** | Policies | Versioned rules (`PolicyVersion`, `PolicyRule`), default `DENY`, BDT limits (`amount <= 2000`), customer ownership checks (`EQUALS_END_USER`), <= 10s hot-reload, and `DRY_RUN` mode (`WOULD_BLOCK`). |
+| **FR4** | Human Approval | `HIGH` risk and `REQUIRE_APPROVAL` calls pause in `PENDING`. Web queue and async webhook notify reviewers to Approve, Reject, or Edit arguments (re-validated against schema). Scheduled sweeper auto-expires old requests (`TIMED_OUT`). |
+| **FR5** | Pre/Post Guards | Validates JSON Schema pre-call. Redacts emails, BD phones (`+8801...`/`01[3-9]...`), and 10/13/17-digit NIDs by clearance (`RESTRICTED`, `STANDARD`, `PRIVILEGED`). Truncates payloads > 16 KB. |
+| **FR6** | Limits & Alerts | Per-minute rate limits, daily quotas, and hourly `WRITE` blast-radius cap (`20/hour`). Breaches block calls, emit `LimitBreachedEvent`, save `LimitBreachAlert`, increment Micrometer counters, and show on `/admin`. |
+| **FR7** | Audit Trail | Every call logs agent, user, tool, redacted args, rule, approval info, latency, outcome, and SHA-256 chain hash. Searchable by filters/time range, exportable as CSV/JSON, and verifiable via UI or `--verify-audit`. |
+| **FR8** | Kill Switch | Admin can instantly disable an `AGENT`, a `TOOL`, or `ALL_WRITE` tools. Matching `PENDING` approvals are automatically cancelled (`CANCELLED_BY_KILLSWITCH`). |
+| **FR9** | Policy Playground | `/admin/policies` and `POST /api/admin/playground/evaluate` simulate real or draft YAML/JSON rules with zero side effects and display the full guard trace. |
+| **FR10** | Downstream Health | Per-tool Resilience4j timeouts and circuit breakers. Tools in `OPEN` or `FORCED_OPEN` state are hidden from `tools/list` until they recover. |
 
 ---
 
-## 7. Admin Console, Deployment & Design Trade-offs
+## 7. Testing and Quality Attribute Results (QA1–QA5)
 
-### 7.1 Server-Rendered Admin Console (`/admin/**`)
-Built with Thymeleaf, HTMX, and Tailwind CSS for zero-build-step operations:
-- **Governance Overview (`/admin`):** Live counts of agents, tools, policies, pending approvals, active kill switches, breach alerts, and hash-chain verification status.
-- **Human Approvals (`/admin/approvals`):** Approve, Reject, or Edit & Approve JSON arguments inline.
-- **Tool Registry (`/admin/tools`):** Register tools, adjust risk levels, toggle enabled state, or paste OpenAPI 3.x YAML/JSON specs.
-- **Policies & Playground (`/admin/policies`):** Manage versioned rules and simulate draft YAML/JSON rules safely.
-- **Kill Switch (`/admin/killswitch`):** Instant `AGENT`, `TOOL`, and `ALL_WRITE` circuit-cut controls.
-- **Audit Explorer (`/admin/audit`):** Searchable ledger with UTC time-range filters, CSV/JSON export, and one-click SHA-256 verification.
+All 12 automated tests (`./mvnw test`) passed with **0 failures and 0 errors** on code commit `7291a12` (commit `9d70b4c` only updated `README.md`):
 
-### 7.2 Known Design Trade-offs & Scope Notes
-- **Runtime MCP Client Transport:** `spring-ai-starter-mcp-client` is included in `pom.xml`, while `McpDownstreamAdapter` invokes dynamically registered MCP servers over `RestClient` HTTP JSON-RPC (`spring.ai.mcp.client.enabled=false`) so downstream MCP tools can be added via the UI/API without application restarts.
-- **Filter-Layer vs. Guard-Layer Authorization:** `AgentGateAuthorizationManager` enforces JWT authentication and enabled-agent revocation at the HTTP filter layer (`/mcp/**`), whereas JSON-RPC argument-level policy rules are evaluated inside `PolicyEvaluationGuard` once request payloads are parsed.
-- **Observability:** Each request generates and propagates a `traceId` (`X-Trace-Id` header and persisted `AuditRecord.traceId`) alongside Micrometer counters/timers exposed at `/actuator/prometheus`, without requiring an external Jaeger/Zipkin tracing backend.
+| Target | Test Class | Observed Result |
+| :--- | :--- | :--- |
+| **QA1 Security** | `SecurityRedTeamTest` | **30/30** malicious calls (refunds > 2,000 BDT, cross-customer IDOR, invalid/smuggled JSON types, injection strings, disabled tokens, high-risk calls) were blocked or held for approval. **<= 5%** false positives across **200** valid calls. |
+| **QA2 Performance** | `GatewayOverheadBenchmarkTest` | Ran **250 calls** in **1,368 ms** (**182.7 calls/sec**) with **p95 = 15 ms** (target: `<= 30 ms` at `>= 100 RPS`). |
+| **QA3 Auditability** | `AuditTamperVerificationTest` & `Milestone5AuditTest` | Search query finished in **< 1 second**. Direct SQL `UPDATE` tampering on `audit_records` was caught by `HashChainVerifier.verify()` with the exact modified row ID reported. CLI `--verify-audit` printed `AUDIT_VERIFY_OK`. |
+| **QA4 Fail-Safe** | `PolicyStoreFailSafeTest` | When the primary policy store throws a DB error, `MEDIUM` and `HIGH` tools deny immediately, while `LOW` tools continue using cached policies at `+4m59s` and deny after 5 minutes (`+5m01s`). |
+| **QA5 Adoption** | `OpenApiOnboardingIntegrationTest` & `docs/onboarding-guide.md` | End-to-end test imported an OpenAPI spec, set risk level to `MEDIUM`, added an `ALLOW` policy, got an OAuth2 token, and invoked the tool through MCP with **zero Java code edits**. |
 
 ---
 
-## 8. Conclusion
-AgentGate delivers a complete, production-structured governance gateway for AI agent tool calls in Spring Boot 3.4 / Java 21. Every functional requirement (`FR1–FR10`), architectural pattern, ADR justification, and measurable quality attribute (`QA1–QA5`) is backed by working code, automated verification tests, and a live cloud deployment.
+## 8. Admin Web Console and Deployment
+
+The Admin Console (`/admin/**`) is built with Thymeleaf, HTMX, and Tailwind CSS so no separate frontend build is required. It provides six pages:
+- **Overview (`/admin`):** Summary counts, registered agents, recent audit rows, hash-chain status, and limit breach alerts.
+- **Approvals (`/admin/approvals`):** Approve, Reject, or Edit & Approve pending high-risk requests.
+- **Tool Registry (`/admin/tools`):** Register tools, change risk levels, toggle active state, or import OpenAPI specs.
+- **Policies & Playground (`/admin/policies`):** Manage versioned rules and dry-run test calls.
+- **Kill Switch (`/admin/killswitch`):** Instant circuit-cut controls for agents, tools, or all writes.
+- **Audit Explorer (`/admin/audit`):** Filter logs (including UTC date range), verify the SHA-256 chain, and export CSV/JSON.
+
+For deployment, the project runs locally with H2 (`--spring.profiles.active=h2`) or PostgreSQL, includes a multi-stage `Dockerfile` and `render.yaml`, and is deployed live at https://agentgate-o6ja.onrender.com/admin.
+
+---
+
+## 9. Limitations and Honest Implementation Notes
+
+1. **Dynamic MCP Client Calls:** `spring-ai-starter-mcp-client` is declared in `pom.xml`, while `McpDownstreamAdapter` sends HTTP JSON-RPC `tools/call` via `RestClient` (`spring.ai.mcp.client.enabled=false`) so admins can register new downstream MCP tools at runtime without restarting Spring Boot.
+2. **Filter vs. Guard Authorization:** `AgentGateAuthorizationManager` checks JWT validity and whether the `AgentProfile` is enabled at the HTTP filter level, while argument-level rules (like `amount <= 2000`) run in `PolicyEvaluationGuard` after the JSON-RPC body is parsed.
+3. **Tracing:** Each call creates and propagates a `traceId` (`X-Trace-Id` header and saved in `audit_records`) alongside Micrometer metrics (`/actuator/prometheus`), without an external Jaeger or Zipkin server.
+
+---
+
+## 10. Conclusion
+
+AgentGate satisfies all CSE 444 functional requirements (`FR1–FR10`), quality targets (`QA1–QA5`), and required design patterns. By separating security filters, pluggable pre/post guards, fail-safe policy caching, human approval state transitions, and tamper-evident audit logging, the gateway keeps AI agent tool calls safe while letting developers onboard new REST APIs in minutes.
