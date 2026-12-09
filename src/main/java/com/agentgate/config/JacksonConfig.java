@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Primary;
 
 /**
  * Configures both the standard Spring MVC ObjectMapper and a dedicated canonical ObjectMapper
- * whose sorted-key output guarantees deterministic SHA-256 audit hash verification (Guardrail 4).
+ * whose sorted-key output guarantees deterministic SHA-256 audit hash verification.
  */
 @Configuration
 public class JacksonConfig {

@@ -24,7 +24,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Concurrency-safe tamper-evident audit writer using ReentrantLock + REQUIRES_NEW transactions
- * and canonical sorted-key JSON serialization (FR7, Guardrails 3, 4, 6).
+ * and canonical sorted-key JSON serialization (FR7).
  */
 @Service
 public class AuditTrailService {

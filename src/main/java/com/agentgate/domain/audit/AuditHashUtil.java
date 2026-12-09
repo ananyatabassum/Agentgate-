@@ -6,7 +6,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 
 /**
- * Canonical SHA-256 hash calculation matching MEMORY.md Section 3.1.
+ * Canonical SHA-256 hash calculation for tamper-evident audit records.
  */
 public final class AuditHashUtil {
 

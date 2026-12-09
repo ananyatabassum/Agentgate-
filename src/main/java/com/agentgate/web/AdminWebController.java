@@ -40,7 +40,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Server-rendered Thymeleaf + HTMX Admin Console controller (Milestone 6).
+ * Server-rendered Thymeleaf + HTMX Admin Console controller (FR4, FR7, FR8, FR9).
  */
 @Controller
 public class AdminWebController {

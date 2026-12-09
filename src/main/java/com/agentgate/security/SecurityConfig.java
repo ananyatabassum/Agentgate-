@@ -38,7 +38,7 @@ import java.util.UUID;
 
 /**
  * Multi-chain Spring Security configuration separating OAuth2 Authorization Server,
- * MCP JWT Resource Server, Admin APIs, and Admin Web UI (Guardrail 2).
+ * MCP JWT Resource Server, Admin APIs, and Admin Web UI.
  */
 @Configuration
 @EnableWebSecurity
